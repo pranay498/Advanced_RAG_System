@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from app.demo_context import principal, Principal
+from app.auth import principal, Principal, require_writer
+from app.organizations import router as organizations_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -39,6 +40,8 @@ app = FastAPI(
     title='Atlas Enterprise RAG',
     docs_url='/api/docs'
 )
+
+app.include_router(organizations_router)
 
 app.mount(
     '/static',
@@ -145,7 +148,7 @@ def ready():
 # =========================================
 
 @app.post('/api/documents/uploads')
-def create_upload(body: Upload,p: Principal = Depends(principal)):
+def create_upload(body: Upload,p: Principal = Depends(require_writer)):
 
     suffix = Path(body.filename).suffix.lower()
 
@@ -227,7 +230,7 @@ def create_upload(body: Upload,p: Principal = Depends(principal)):
 @app.post('/api/documents/complete')
 def complete_upload(
     body: CompleteUpload,
-    p: Principal = Depends(principal)
+    p: Principal = Depends(require_writer)
 ):
 
     with connection() as conn:
