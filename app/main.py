@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from app.demo_context import principal, Principal
+from app.auth import principal, Principal, require_role
+from app.organizations import router as organizations_router
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -39,6 +40,8 @@ app = FastAPI(
     title='Atlas Enterprise RAG',
     docs_url='/api/docs'
 )
+
+app.include_router(organizations_router)
 
 app.mount(
     '/static',
