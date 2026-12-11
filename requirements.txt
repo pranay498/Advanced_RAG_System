@@ -33,3 +33,6 @@ cohere>=5.0.0
 
 # Observability
 glassflow-rius>=1.0,<2.0
+
+# Authentication
+PyJWT[crypto]>=2.10.1,<3
