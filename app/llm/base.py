@@ -8,6 +8,7 @@ class LLMProvider(ABC):
         pass
 
 
+
 class EmbeddingProvider(ABC):
 
     @abstractmethod

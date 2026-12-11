@@ -1,7 +1,7 @@
 
 from app.observability import trace
 from app.config import settings
-from app.db import connection
+from app.db import connection, get_chunks_by_ids
 
 import logging
 import time
@@ -182,12 +182,9 @@ def upsert(tenant, records):
 
 def pinecone_search(tenant, vector, groups, owner, limit):
 
-    acl = {
-        '$or': [
-            {'allowed_groups': {'$in': list(groups)}},
-            {'owner_sub': {'$eq': owner}}
-        ]
-    }
+    acl = {'owner_sub': {'$eq': owner}}
+    if groups:
+        acl = {'$or': [acl, {'allowed_groups': {'$in': list(groups)}}]}
 
     result = index().query(
         vector=vector,
@@ -398,14 +395,25 @@ def search(tenant, query, vector, groups, owner, limit=5):
         candidate_limit
     )
 
-    results = reciprocal_rank_fusion(
-        [
-            pinecone_hits,
-            pgvector_hits,
-            bm25_hits
-        ],
-        limit
-    )
+    result_lists = [pinecone_hits, pgvector_hits, bm25_hits]
+    chunk_ids = list({hit['id'] for hits in result_lists for hit in hits})
+    authorized = {
+        row['chunk_id']: row
+        for row in get_chunks_by_ids(tenant, chunk_ids, groups, owner)
+    }
+    safe_results = []
+    for hits in result_lists:
+        safe_hits = []
+        for hit in hits:
+            row = authorized.get(hit['id'])
+            if row is None:
+                continue
+            metadata = dict(row)
+            metadata['document_id'] = str(row['document_id'])
+            safe_hits.append({**hit, 'metadata': metadata})
+        safe_results.append(safe_hits)
+
+    results = reciprocal_rank_fusion(safe_results, limit)
 
     return results
 

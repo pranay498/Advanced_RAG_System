@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     grok_chat_model:str='grok-2-latest'
     routing_provider:str='bedrock'
     routing_model:str=''
+    cohere_api_key:str=''
+    cohere_rerank_model:str='rerank-v4.0-pro'
+    rerank_top_n:int=5
+    rerank_candidate_limit:int=20
 
 
 @lru_cache

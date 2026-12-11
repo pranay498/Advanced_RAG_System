@@ -14,6 +14,8 @@ class GeminiProvider(LLMProvider):
             "gemini-1.5-flash",
             "gemini-1.5-pro"
         ]
+        if self.default_model not in self.supported_models:
+            self.supported_models.append(self.default_model)
 
     def chat(self, messages: list, system: str, model: str, max_tokens: int = 750, temperature: float = 0.1) -> str:
         api_key = self.api_key or settings().gemini_api_key
@@ -25,7 +27,7 @@ class GeminiProvider(LLMProvider):
         if target_model.startswith("models/"):
             target_model = target_model[len("models/"):]
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
 
         formatted_contents = []
         for msg in messages:
@@ -49,9 +51,9 @@ class GeminiProvider(LLMProvider):
             }
 
         with httpx.Client(timeout=30.0) as client:
-            resp = client.post(url, json=payload)
+            resp = client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
             if resp.status_code != 200:
-                raise RuntimeError(f"Gemini API returned error {resp.status_code}: {resp.text}")
+                raise RuntimeError(f"Gemini API returned error {resp.status_code}")
 
             data = resp.json()
 

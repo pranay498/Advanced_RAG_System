@@ -13,6 +13,8 @@ class GrokProvider(LLMProvider):
             "grok-2",
             "grok-beta"
         ]
+        if self.default_model not in self.supported_models:
+            self.supported_models.append(self.default_model)
 
     def chat(self, messages: list, system: str, model: str, max_tokens: int = 750, temperature: float = 0.1) -> str:
         api_key = self.api_key or settings().grok_api_key
@@ -47,7 +49,7 @@ class GrokProvider(LLMProvider):
         with httpx.Client(timeout=30.0) as client:
             resp = client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
-                raise RuntimeError(f"Grok API returned error {resp.status_code}: {resp.text}")
+                raise RuntimeError(f"Grok API returned error {resp.status_code}")
 
             data = resp.json()
 

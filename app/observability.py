@@ -2,7 +2,6 @@
 import os
 import logging
 from functools import wraps
-import rius
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -14,6 +13,7 @@ def initialize():
         log.info("Rius observability disabled (no key or kill switch)")
         return
     try:
+        import rius
         rius.init(service_name=os.getenv("RIUS_SERVICE_NAME", "atlas-ai-fde"), capture_content=False)
         log.info("Rius observability enabled")
     except Exception:
@@ -22,8 +22,12 @@ def initialize():
 def trace(name):
     """Decorate sync/async functions; never export arguments or return values."""
     def decorate(fn):
+        if not os.getenv("RIUS_API_KEY") or os.getenv("RIUS_DISABLED", "false").lower() in ("1", "true", "yes"):
+            return fn
         try:
+            import rius
             return rius.observe(name=name, capture_input=False, capture_output=False)(fn)
-        except ImportError:
+        except Exception:
+            log.warning("Rius instrumentation failed for %s", name)
             return fn
     return decorate

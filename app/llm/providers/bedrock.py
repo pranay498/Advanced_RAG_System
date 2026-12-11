@@ -1,7 +1,5 @@
-import json
-
 from app.llm.base import LLMProvider, EmbeddingProvider
-from app.aws import client
+from app.aws import client, embed
 from app.config import settings
 
 
@@ -15,6 +13,8 @@ class BedrockProvider(LLMProvider, EmbeddingProvider):
             "anthropic.claude-3-5-sonnet-20241022-v2:0",
             "amazon.titan-text-express-v1"
         ]
+        if self.default_model not in self.supported_models:
+            self.supported_models.append(self.default_model)
 
     def chat(self,messages: list,system: str,model: str,max_tokens: int = 750,temperature: float = 0.1) -> str:
 
@@ -42,18 +42,4 @@ class BedrockProvider(LLMProvider, EmbeddingProvider):
         )
 
     def embed(self, text: str, model: str) -> list[float]:
-
-        body = json.dumps({
-            "inputText": text,
-            "dimensions": settings().embed_dim,
-            "normalize": True
-        })
-
-        response = client("bedrock-runtime").invoke_model(
-            modelId=model,
-            body=body
-        )
-
-        return json.loads(
-            response["body"].read()
-        )["embedding"]
+        return embed(text, model=model)

@@ -1,8 +1,15 @@
+from __future__ import annotations
+
 import json
 from functools import lru_cache
 import boto3
 from app.config import settings
 from app.observability import trace
+from typing import TYPE_CHECKING
+import math
+
+if TYPE_CHECKING:
+    from app.llm.gateway import LLMGateway
 
 @lru_cache
 def client(service):
@@ -20,7 +27,7 @@ def client(service):
 
 
 @trace("embed")
-def embed(text):
+def embed(text, model=None):
     body = json.dumps({
         'inputText': text,
         'dimensions': settings().embed_dim,
@@ -29,16 +36,22 @@ def embed(text):
 
     result = client('bedrock-runtime')
 
-    final_res = result.invoke_model(modelId=settings().bedrock_embed_model, body=body)
-    print(final_res)
+    final_res = result.invoke_model(modelId=model or settings().bedrock_embed_model, body=body)
+    try:
+        values = json.loads(final_res['body'].read())['embedding']
+    finally:
+        final_res['body'].close()
+    if (not isinstance(values, list) or len(values) != settings().embed_dim
+            or any(type(value) not in (int, float) or not math.isfinite(value) for value in values)):
+        raise ValueError('Invalid embedding returned by Bedrock')
+    return values
 
-    return json.loads(final_res['body'].read())['embedding']
-
-from app.llm.gateway import get_default_gateway, LLMGateway
 
 
 @trace("answer")
 def answer(question, evidence, history=None, gateway: LLMGateway | None = None):
+    from app.llm.gateway import get_default_gateway, LLMGateway
+
     # Support flexible argument orders
     if isinstance(history, LLMGateway):
         actual_gateway = history

@@ -1,4 +1,6 @@
 import uuid
+import logging
+
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -10,7 +12,7 @@ from app.observability import initialize
 from app.aws import client
 from app.config import settings
 from app.db import connection, audit
-from app.rag import chat
+from app.rag.rag import chat
 from app.guardrails import check_input, classify_input
 from app.memory import (
     history,
@@ -21,6 +23,8 @@ from app.memory import (
     ConversationNotFoundError,
 )
 from worker.ingest import process_s3_key
+
+log = logging.getLogger(__name__)
 
 
 # =========================================
@@ -101,6 +105,7 @@ def home(request: Request):
         {
             'request': request,
             'region': settings().aws_region,
+            'max_upload_bytes': settings().max_upload_bytes,
             'mode': 'single-workspace demo'
         }
     )
@@ -233,10 +238,12 @@ def complete_upload(
             FROM documents
             WHERE id = %s
               AND tenant_id = %s
+              AND owner_sub = %s
             """,
             (
                 body.document_id,
-                p.tenant
+                p.tenant,
+                p.subject
             )
         ).fetchone()
 
@@ -258,7 +265,7 @@ def complete_upload(
         )
 
     try:
-        process_s3_key(
+        status = process_s3_key(
             row['s3_key']
         )
 
@@ -272,7 +279,7 @@ def complete_upload(
         ) from exc
 
     return {
-        'status': 'ready'
+        'status': status
     }
 
 
@@ -415,11 +422,17 @@ def ask( body: Ask, p: Principal = Depends(principal)):
     )
 
     # Execute LangGraph RAG workflow.
-    result = chat(
-        p,
-        body.question,
-        prior
-    )
+    try:
+        result = chat(
+            p,
+            body.question,
+            prior
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.error("RAG workflow failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail='Answer service unavailable. Please retry.') from exc
 
     # Save user question and assistant answer.
     save_turn(
@@ -532,6 +545,9 @@ def feedback(
 def metrics(
     p: Principal = Depends(principal)
 ):
+
+    if not p.admin:
+        raise HTTPException(status_code=403, detail='Admin only')
 
     with connection() as conn:
 

@@ -293,9 +293,9 @@ $("uploadForm").onsubmit = async (e) => {
         return;
     }
 
-    // Maximum file size: 10 MB.
-    if (f.size > 10485760) {
-        toast("Maximum file size is 10 MB");
+    const maxUploadBytes = Number($("uploadForm").dataset.maxUploadBytes);
+    if (f.size > maxUploadBytes) {
+        toast(`Maximum file size is ${maxUploadBytes / (1024 * 1024)} MB`);
 
         return;
     }
@@ -324,7 +324,7 @@ $("uploadForm").onsubmit = async (e) => {
         toast("Uploaded to S3. Processing document now...");
 
         // Notify backend to start ingestion.
-        await api("/api/documents/complete", {
+        const completion = await api("/api/documents/complete", {
             method: "POST",
 
             body: JSON.stringify({
@@ -332,7 +332,7 @@ $("uploadForm").onsubmit = async (e) => {
             }),
         });
 
-        toast("Document indexed in Pinecone!");
+        toast(completion.status === "ready" ? "Document indexed!" : `Document status: ${completion.status}`);
 
         loadDocs();
     } catch (err) {

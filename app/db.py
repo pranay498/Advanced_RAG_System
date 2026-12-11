@@ -18,18 +18,22 @@ def audit(conn, actor, tenant, action, detail):
     conn.execute('INSERT INTO audit_events (actor,tenant_id,action,detail) VALUES (%s,%s,%s,%s)',
                  (actor, tenant, action, json.dumps(detail)))
 
-def get_chunks_by_ids(tenant: str, chunk_ids: list[str]):
+def get_chunks_by_ids(tenant: str, chunk_ids: list[str], groups, owner: str):
     if not chunk_ids:
         return []
 
     with connection() as conn:
         rows = conn.execute("""
-            SELECT chunk_id,document_id,version,chunk_index,
-                   title,page,text,
-                   owner_sub,allowed_groups
-            FROM document_chunks
-            WHERE tenant_id = %s
-              AND chunk_id = ANY(%s)
-        """, (tenant, chunk_ids)).fetchall()
+            SELECT c.chunk_id,c.document_id,c.version,c.chunk_index,
+                   c.title,c.page,c.text,
+                   d.owner_sub,d.allowed_groups
+            FROM document_chunks c
+            JOIN documents d ON d.id = c.document_id AND d.tenant_id = c.tenant_id
+            WHERE c.tenant_id = %s
+              AND c.chunk_id = ANY(%s)
+              AND d.status = 'ready'
+              AND c.version = d.current_version
+              AND (d.owner_sub = %s OR d.allowed_groups && %s::text[])
+        """, (tenant, chunk_ids, owner, list(groups))).fetchall()
 
     return [dict(r) for r in rows]
