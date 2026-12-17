@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
 
-from app.auth import Identity, Principal, identity, principal, require_role
-from app.db import connection, audit
+from auth import Identity, Principal, identity, principal, require_role
+from db import connection, audit
 
 router = APIRouter(prefix="/api/organizations", tags=["organizations"])
 

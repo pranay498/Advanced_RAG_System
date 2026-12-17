@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     cohere_rerank_model:str='rerank-v4.0-pro'
     rerank_top_n:int=5
     rerank_candidate_limit:int=20
+    redis_url: str = ""
+    session_encryption_key: str = ""
 
 
 @lru_cache
