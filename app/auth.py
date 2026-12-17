@@ -1,117 +1,240 @@
-"""Cognito access-token authentication and organization-scoped authorization."""
-from dataclasses import dataclass
+"""Cognito access-token verification and database-backed tenant authorization."""
 from functools import lru_cache
 from uuid import UUID
-
+from app.demo_context import Principal
 import jwt
-from jwt import PyJWKClient
-from fastapi import Depends, Header, HTTPException
+from fastapi import Cookie, Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-
 from app.config import settings
 from app.db import connection
+from app.repositories.session_repository import SessionRepository
 
 bearer = HTTPBearer(auto_error=False)
-
-
-@dataclass(frozen=True)
-class Identity:
-    subject: str
-
 
 @dataclass(frozen=True)
 class Principal:
     subject: str
     tenant: str
-    groups: tuple[str, ...] = ()
-    admin: bool = False
-    role: str = "viewer"
+    groups: tuple[str, ...]
+    role: str
 
+    @property
+    def admin(self) -> bool:
+        return self.role in ("owner", "admin")
 
-def _issuer() -> str:
+@lru_cache(maxsize=4)
+def jwks_client(issuer: str):
+    return jwt.PyJWKClient(
+        issuer + "/.well-known/jwks.json",
+        timeout=5,
+        lifespan=300
+    )
+
+#yeh sirf id verify karta haine
+def verify_id_token(token: str) -> dict:
+
     s = settings()
+
     if not s.cognito_user_pool_id or not s.cognito_app_client_id:
-        raise RuntimeError("Cognito user pool and app client must be configured")
-    if not s.cognito_user_pool_id.startswith(s.aws_region + "_"):
-        raise RuntimeError("Cognito user pool region must match AWS_REGION")
-    return f"https://cognito-idp.{s.aws_region}.amazonaws.com/{s.cognito_user_pool_id}"
+        raise HTTPException(
+            503,
+            "Authentication is not configured"
+        )
 
+    issuer = (
+        f"https://cognito-idp.{s.aws_region}.amazonaws.com/"
+        f"{s.cognito_user_pool_id}"
+    )
 
-@lru_cache(maxsize=8)
-def _jwks_client(issuer: str) -> PyJWKClient:
-    return PyJWKClient(f"{issuer}/.well-known/jwks.json", cache_jwk_set=True, lifespan=300)
-
-
-def verify_access_token(token: str) -> Identity:
-    """Verify RS256 signature, expiration, issuer, token type, and app client."""
-    issuer = _issuer()
     try:
-        key = _jwks_client(issuer).get_signing_key_from_jwt(token).key
+        key = jwks_client(issuer).get_signing_key_from_jwt(token)
+
         claims = jwt.decode(
             token,
-            key,
+            key.key,
             algorithms=["RS256"],
             issuer=issuer,
-            options={"verify_aud": False, "require": ["exp", "iat", "iss", "sub", "token_use", "client_id"]},
-            leeway=30,
+            audience=s.cognito_app_client_id,
+            options={
+                "require": [
+                    "exp",
+                    "iat",
+                    "iss",
+                    "sub",
+                    "aud",
+                    "token_use"
+                ]
+            }
         )
-        if claims.get("token_use") != "access":
-            raise jwt.InvalidTokenError("Expected access token")
-        if claims.get("client_id") != settings().cognito_app_client_id:
-            raise jwt.InvalidTokenError("Unexpected Cognito app client")
-        subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject.strip():
-            raise jwt.InvalidTokenError("Missing user subject")
-        return Identity(subject=subject)
-    except (jwt.PyJWTError, ValueError) as exc:
-        raise HTTPException(status_code=401, detail="Invalid or expired access token", headers={"WWW-Authenticate": "Bearer"}) from exc
-    except Exception as exc:
-        # Key fetching failures must not bypass authentication.
-        raise HTTPException(status_code=503, detail="Authentication verification unavailable") from exc
 
+        if claims["token_use"] != "id":
+            raise jwt.InvalidTokenError("Unexpected token type")
 
-def identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> Identity:
-    if credentials is None:
-        raise HTTPException(status_code=401, detail="Bearer access token required", headers={"WWW-Authenticate": "Bearer"})
-    return verify_access_token(credentials.credentials)
+        if not isinstance(claims["sub"], str) or not claims["sub"]:
+            raise jwt.InvalidTokenError("Invalid subject")
 
+        return claims
 
-def principal(
-    user: Identity = Depends(identity),
-    x_organization_id: str | None = Header(default=None, alias="X-Organization-ID"),
-) -> Principal:
-    if not x_organization_id:
-        raise HTTPException(status_code=400, detail="X-Organization-ID header required")
+    except jwt.PyJWKClientConnectionError:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication service unavailable"
+        ) from None
+
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid ID token"
+        ) from None
+
+    
+#yeh sirf token verify karta hai 
+#aur token ke andar se user ka sub return karta hai
+def verify_token_claims(token: str) -> str:
+
+    s = settings()
+
+    if not s.cognito_user_pool_id or not s.cognito_app_client_id:
+        raise HTTPException(503, "Authentication is not configured")
+
+    issuer = (
+        f"https://cognito-idp.{s.aws_region}.amazonaws.com/"
+        f"{s.cognito_user_pool_id}"
+    )
+
     try:
-        organization_id = str(UUID(x_organization_id))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid organization ID") from exc
+        key = jwks_client(issuer).get_signing_key_from_jwt(token)
+
+        claims = jwt.decode(
+            token,
+            key.key,
+            algorithms=["RS256"],
+            issuer=issuer,
+            options={
+                "require": [
+                    "exp",
+                    "iat",
+                    "iss",
+                    "sub",
+                    "token_use",
+                    "client_id"
+                ],
+                "verify_aud": False
+            }
+        )
+
+        if claims["token_use"] != "access":
+            raise jwt.InvalidTokenError("Invalid token type")
+
+        if claims["client_id"] != s.cognito_app_client_id:
+            raise jwt.InvalidTokenError("Invalid client ID")
+
+        if not isinstance(claims["sub"], str) or not claims["sub"]:
+            raise jwt.InvalidTokenError("Invalid user ID")
+
+        if "aud" in claims:
+            raise jwt.InvalidTokenError("Unexpected resource audience")
+
+        return claims
+
+    except jwt.PyJWKClientConnectionError:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication service unavailable"
+        ) from None
+
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid access token",
+            headers={"WWW-Authenticate": "Bearer"}
+        ) from None
+
+    
+#this is main token verification function which will verify the token and return the user sub
+def verify_token(token: str) -> str:
+
+    claims = verify_token_claims(token)
+
+    return claims["sub"]
+
+
+def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),session_id: str | None = Cookie(default=None)) -> str:
+
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required"
+        )
+
+    if not session_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Session required"
+        )
+
+    claims = verify_token_claims(credentials.credentials)
+
+    user_id = claims["sub"]
+    origin_jti = claims.get("origin_jti")
+
+    if not origin_jti:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid session token"
+        )
+
+    session_repository = SessionRepository()
+
+    is_valid = session_repository.validate_session(
+        session_id,
+        user_id,
+        origin_jti
+    )
+
+    if not is_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session"
+        )
+
+    return user_id
+
+def principal(subject: str = Depends(current_user),organization_id: UUID = Header(alias="X-Organization-ID")) -> Principal:
 
     with connection() as conn:
         row = conn.execute(
-            """SELECT m.role
-               FROM organization_members m
-               JOIN organizations o ON o.id = m.organization_id
-               WHERE m.organization_id = %s AND m.user_sub = %s
-                 AND m.status = 'active' AND o.status = 'active'""",
-            (organization_id, user.subject),
+            """
+            SELECT role, groups
+            FROM organization_members
+            WHERE organization_id = %s
+              AND user_id = %s
+              AND status = 'active'
+            """,
+            (organization_id, subject)
         ).fetchone()
-    if not row:
-        raise HTTPException(status_code=403, detail="Not an active member of this organization")
 
-    role = row["role"]
+    if not row:
+        raise HTTPException(
+            status_code=403,
+            detail="Organization access denied"
+        )
+
     return Principal(
-        subject=user.subject,
-        tenant=organization_id,
-        groups=(),
-        admin=role in ("owner", "admin"),
-        role=role,
+        subject=subject,
+        tenant=str(organization_id),
+        groups=tuple(row["groups"] or []),
+        role=row["role"]
     )
 
+def require_writer(
+    p: Principal = Depends(principal)
+) -> Principal:
 
-def require_role(*allowed: str):
-    def dependency(p: Principal = Depends(principal)) -> Principal:
-        if p.role not in allowed:
-            raise HTTPException(status_code=403, detail="Insufficient organization role")
-        return p
-    return dependency
+    if p.role not in ("owner", "admin", "member"):
+        raise HTTPException(
+            status_code=403,
+            detail="Write permission required"
+        )
+
+    return p

@@ -48,12 +48,11 @@ class LLMRouter:
 
         return json.loads(text)
 
-
-
-    def validate_decision(self, raw_decision: dict, registered_providers: dict[str, Any]) -> RoutingDecision:
+    def validate_decision(self,raw_decision: dict, registered_providers: dict[str, Any]) -> RoutingDecision:
 
         if not registered_providers:
             raise ValueError("No LLM providers are registered.")
+
         if not isinstance(raw_decision, dict):
             raise ValueError("Routing response must be a JSON object.")
 
@@ -61,170 +60,91 @@ class LLMRouter:
         model = str(raw_decision.get("model", "")).strip()
         reason = str(raw_decision.get("reason", "Intelligent LLM routing selection.")).strip()
 
-        # 1. Validate provider against registered providers
+        # 1. Validate provider
         if provider not in registered_providers:
-            if self.default_provider in registered_providers:
-                fallback_provider = self.default_provider
-            else:
-                fallback_provider = next(iter(registered_providers))
+            old_provider = provider
 
-            p_obj = registered_providers[fallback_provider]
-            fallback_model = getattr(p_obj, "default_model", settings().bedrock_chat_model)
-            return RoutingDecision(
-                provider=fallback_provider,
-                model=fallback_model,
-                reason=f"Selected provider '{provider}' is not registered; routed to default '{fallback_provider}'."
+            provider = (
+                self.default_provider
+                if self.default_provider in registered_providers
+                else next(iter(registered_providers))
             )
 
+            reason = f"Provider '{old_provider}' invalid; using '{provider}'."
+
+        # 2. Get selected provider details
         provider_obj = registered_providers[provider]
-        supported = getattr(provider_obj, "supported_models", [])
-        provider_default = getattr(provider_obj, "default_model", "")
 
-        # 2. Validate model
-        if not model:
-            model = provider_default or settings().bedrock_chat_model
-        elif supported and model not in supported:
-            # If the model isn't in supported list, fall back to provider default
-            model = provider_default or supported[0]
-            reason = f"{reason} (Model adjusted to supported default '{model}')"
+        supported_models = getattr(provider_obj, "supported_models", [])
+        default_model = getattr(provider_obj, "default_model", "")
 
-        return RoutingDecision(provider=provider, model=model, reason=reason)
+        # 3. Validate model
+        if not model or (supported_models and model not in supported_models):
+            model = default_model or (
+                supported_models[0]
+                if supported_models
+                else settings().bedrock_chat_model
+            )
 
+            reason += f" Model adjusted to '{model}'."
 
+        # 4. Return final routing decision
+        return RoutingDecision(
+            provider=provider,
+            model=model,
+            reason=reason
+        )
 
 
     @trace("route_query")
-    def route(self,query: str, evidence: str,registered_providers: dict[str, Any],routing_executor=None,history: list = None ) -> RoutingDecision:
+    def route(self, query: str, evidence: str,registered_providers: dict[str, Any], routing_executor=None,history: list = None ) -> RoutingDecision:
         """
-        Invokes the dedicated Routing LLM to inspect the query and choose a provider and model.
-        Falls back safely if routing execution fails.
+        Invokes the routing LLM to select a provider and model.
+        Falls back to the default provider if routing fails.
         """
+
         if not registered_providers:
             raise ValueError("No LLM providers are registered.")
 
-        spec = self._build_provider_spec(registered_providers)
-        system_prompt = ROUTING_SYSTEM_PROMPT.format(available_providers_spec=spec)
-
-        evidence_snippet = (evidence[:800] + "...") if len(evidence) > 800 else evidence
-        routing_prompt = (
-
-            f"USER QUERY: {query}\n\n"
-            f"EVIDENCE SUMMARY LENGTH: {len(evidence)} characters\n"
-            f"EVIDENCE PREVIEW:\n{evidence_snippet}\n\n"
-            "Analyze complexity, reasoning, and context. Output the JSON routing decision:"
-        )
-
-        try:
-            if routing_executor is None:
-                # Default routing executor: use default provider directly for the lightweight routing decision
-                routing_provider_name = settings().routing_provider or self.default_provider
-                if routing_provider_name not in registered_providers:
-                    routing_provider_name = next(iter(registered_providers))
-
-                provider_instance = registered_providers[routing_provider_name]
-                routing_model = settings().routing_model or getattr(provider_instance, "default_model", settings().bedrock_chat_model)
-
-                raw_output = provider_instance.chat(
-                    messages=[{"role": "user", "content": routing_prompt}],
-                    system=system_prompt,
-                    model=routing_model,
-                    max_tokens=200,
-                    temperature=0.0
-                )
-            else:
-                raw_output = routing_executor(system_prompt, routing_prompt)
-
-            raw_dict = self._parse_decision(raw_output)
-            return self.validate_decision(raw_dict, registered_providers)
-
-        except Exception as exc:
-            logger.warning("LLM routing failed (%s); using default provider", type(exc).__name__)
-            # Safe fallback if router execution or parsing fails
-            fallback_provider = self.default_provider if self.default_provider in registered_providers else next(iter(registered_providers))
-            p_obj = registered_providers[fallback_provider]
-            fallback_model = getattr(p_obj, "default_model", settings().bedrock_chat_model)
-            return RoutingDecision(
-                provider=fallback_provider,
-                model=fallback_model,
-                reason=f"Routing evaluation encountered an error ({type(exc).__name__}); using reliable default."
-            )
-
-
-    @trace("route_validation")
-    def route_validation(self,question: str,answer: str,evidence: str,registered_providers: dict[str, Any],routing_executor=None) -> RoutingDecision:
-
-        """
-        Analyzes the generated answer against the question
-        and evidence, then selects the best provider and model
-        for answer validation.
-        """
-
-        # 1. Fallback if no providers are registered
-        if not registered_providers:
-            raise ValueError("No LLM providers are registered.")
-
-        # 2. Build available provider specification
+        # Build routing prompt
         spec = self._build_provider_spec(registered_providers)
 
         system_prompt = ROUTING_SYSTEM_PROMPT.format(
             available_providers_spec=spec
         )
 
-        # 3. Limit input size for routing LLM
         evidence_snippet = (
             evidence[:800] + "..."
             if len(evidence) > 800
             else evidence
         )
 
-        answer_snippet = (
-            answer[:1500] + "..."
-            if len(answer) > 1500
-            else answer
-        )
-
-        # 4. Prepare validation routing prompt
         routing_prompt = (
-            f"VALIDATION TASK\n\n"
-            f"USER QUESTION:\n{question}\n\n"
-            f"GENERATED ANSWER:\n{answer_snippet}\n\n"
+            f"USER QUERY: {query}\n\n"
+            f"EVIDENCE SUMMARY LENGTH: {len(evidence)} characters\n"
             f"EVIDENCE PREVIEW:\n{evidence_snippet}\n\n"
-            "Choose the most suitable provider and model "
-            "to evaluate the generated answer for groundedness, "
-            "relevance, and completeness.\n"
-            "Output the JSON routing decision."
+            "Analyze complexity, reasoning, and context. "
+            "Output the JSON routing decision:"
         )
 
         try:
-
-            # 5. Execute routing decision
+            # Execute routing LLM
             if routing_executor is None:
 
-                routing_provider_name = (
-                    settings().routing_provider or self.default_provider
-                )
+                provider_name = settings().routing_provider or self.default_provider
 
-                if routing_provider_name not in registered_providers:
-                    routing_provider_name = next(
-                        iter(registered_providers)
-                    )
+                if provider_name not in registered_providers:
+                    provider_name = next(iter(registered_providers))
 
-                provider_instance = registered_providers[
-                    routing_provider_name
-                ]
+                provider = registered_providers[provider_name]
 
                 routing_model = (
-                    settings().routing_model or getattr(provider_instance, "default_model", settings().bedrock_chat_model)
-                    )
+                    settings().routing_model
+                    or getattr(provider, "default_model", settings().bedrock_chat_model)
+                )
 
-
-                raw_output = provider_instance.chat(
-                    messages=[
-                        {
-                            "role": "user",
-                            "content": routing_prompt
-                        }
-                    ],
+                raw_output = provider.chat(
+                    messages=[{"role": "user", "content": routing_prompt}],
                     system=system_prompt,
                     model=routing_model,
                     max_tokens=200,
@@ -232,34 +152,30 @@ class LLMRouter:
                 )
 
             else:
-                raw_output = routing_executor(
-                    system_prompt,
-                    routing_prompt
-                )
+                raw_output = routing_executor(system_prompt, routing_prompt)
 
-            # 6. Parse routing response
+            # Parse and validate routing decision
             raw_dict = self._parse_decision(raw_output)
 
-            # 7. Validate selected provider and model
-            return self.validate_decision(
-                raw_dict,
-                registered_providers
-            )
+            return self.validate_decision(raw_dict, registered_providers)
 
         except Exception as exc:
-            logger.warning("LLM routing failed (%s); using default provider", type(exc).__name__)
+            logger.warning(
+                "LLM routing failed (%s); using default provider",
+                type(exc).__name__
+            )
 
-            # 8. Safe fallback
+            # Fallback to default provider
             fallback_provider = (
                 self.default_provider
                 if self.default_provider in registered_providers
                 else next(iter(registered_providers))
             )
 
-            p_obj = registered_providers[fallback_provider]
+            provider = registered_providers[fallback_provider]
 
             fallback_model = getattr(
-                p_obj,
+                provider,
                 "default_model",
                 settings().bedrock_chat_model
             )
@@ -268,7 +184,7 @@ class LLMRouter:
                 provider=fallback_provider,
                 model=fallback_model,
                 reason=(
-                    f"Validation routing failed ({type(exc).__name__}); "
-                    "using reliable default."
+                    f"Routing evaluation encountered an error "
+                    f"({type(exc).__name__}); using reliable default."
                 )
             )

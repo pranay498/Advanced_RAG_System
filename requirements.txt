@@ -33,4 +33,12 @@ cohere>=5.0.0
 
 # Observability
 glassflow-rius>=1.0,<2.0
+<<<<<<< HEAD
 \n# Cognito JWT access token verification\nPyJWT[crypto]>=2.10,<3\n
+=======
+
+# Authentication
+PyJWT[crypto]>=2.10.1,<3
+
+redis
+>>>>>>> feature/cognito-organizations

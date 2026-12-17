@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 from typing import Any
 from threading import Lock
 from app.llm.base import LLMProvider, EmbeddingProvider
@@ -47,7 +46,7 @@ class LLMGateway:
         return provider
 
 
-# Yeh wala function router.py se call hora hai, iska kaam hai ek provider ko select krna
+# Yeh wala function router.py se call hora hai, iska kaam hai ek provider ko select karna
 
     @trace("gateway_route")
     def route(self, query: str, evidence: str = "", history: list = None) -> RoutingDecision:
@@ -55,6 +54,7 @@ class LLMGateway:
         Invokes the Routing LLM to choose provider and model.
         The decision is validated against registered providers.
         """
+
 # Yeh wala route function ko invoke call krta hain jo router .py main lika jo model and provider ko validate karta haine
 
         decision = self.router.route(
@@ -238,9 +238,7 @@ class LLMGateway:
                 )
 
         if not isinstance(result["reason"], str):
-            raise ValueError(
-                "'reason' must be a string."
-            )
+            raise ValueError("'reason' must be a string.")
 
         if result["is_valid"] and not all(result[field] for field in ("grounded", "relevant", "complete")):
             result["is_valid"] = False
@@ -248,7 +246,6 @@ class LLMGateway:
 
         # 8. Return validation result and routing decision
         return result, routing_decision
-
 
 
 def get_default_gateway() -> LLMGateway:
