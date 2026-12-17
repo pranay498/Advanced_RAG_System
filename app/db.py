@@ -28,8 +28,8 @@ def get_chunks_by_ids(tenant: str, chunk_ids: list[str], groups, owner: str):
                    c.title,c.page,c.text,
                    d.owner_sub,d.allowed_groups
             FROM document_chunks c
-            JOIN documents d ON d.id = c.document_id AND d.tenant_id = c.tenant_id
-            WHERE c.tenant_id = %s
+            JOIN documents d ON d.id = c.document_id AND d.organization_id = c.organization_id
+            WHERE c.organization_id = %s
               AND c.chunk_id = ANY(%s)
               AND d.status = 'ready'
               AND c.version = d.current_version
