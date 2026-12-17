@@ -122,7 +122,7 @@ def upsert(tenant, records):
                 INSERT INTO document_chunks (
                 chunk_id,
                 document_id, 
-                tenant_id,version,
+                organization_id,version,
                 chunk_index,
                 title,
                 page,
@@ -226,7 +226,7 @@ def pgvector_search(tenant, vector, groups, owner, limit):
              allowed_groups, 
              1 - (embedding <=> %s::vector) AS score
             FROM document_chunks
-            WHERE tenant_id = %s
+            WHERE organization_id = %s
             AND(owner_sub = %s OR allowed_groups && %s::text[])
             ORDER BY embedding <=> %s::vector
             LIMIT %s
@@ -280,7 +280,7 @@ def bm25_search(tenant, query, groups, owner, limit):
                 allowed_groups,
                 pdb.score(chunk_id) AS score
             FROM document_chunks
-            WHERE tenant_id = %s
+            WHERE organization_id = %s
               AND (
                   owner_sub = %s
                   OR allowed_groups && %s::text[]
@@ -435,7 +435,7 @@ def delete_document(tenant, ids):
         conn.execute(
             """
             DELETE FROM document_chunks
-            WHERE tenant_id = %s
+            WHERE organization_id = %s
               AND chunk_id = ANY(%s)
             """,
             (tenant, ids)
@@ -459,7 +459,7 @@ def clear_index(tenant):
         conn.execute(
             """
             DELETE FROM document_chunks
-            WHERE tenant_id = %s
+            WHERE organization_id = %s
             """,
             (tenant,)
         )
