@@ -1,7 +1,7 @@
 """Cognito access-token verification and database-backed tenant authorization."""
+from dataclasses import dataclass
 from functools import lru_cache
 from uuid import UUID
-from app.demo_context import Principal
 import jwt
 from fastapi import Cookie, Depends, Header, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
