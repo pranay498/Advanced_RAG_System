@@ -13,7 +13,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 -- Cognito user ka "sub" yahan store hoga
 -- =========================================
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     auth_subject TEXT PRIMARY KEY,
     name TEXT,
     email TEXT,
@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS documents (
 -- =========================================
 
 CREATE INDEX IF NOT EXISTS documents_acl_idx
-ON documents (tenant_id, status);
+ON documents (organization_id, status);
 
 
 -- =========================================
@@ -331,7 +331,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 -- =========================================
 
 CREATE INDEX IF NOT EXISTS chunks_tenant_idx
-ON document_chunks (tenant_id);
+ON document_chunks (organization_id);
 
 
 CREATE INDEX IF NOT EXISTS chunks_document_idx
