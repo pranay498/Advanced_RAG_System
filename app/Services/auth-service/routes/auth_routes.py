@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Cookie, HTTPException, Response
 from pydantic import BaseModel, Field
 from botocore.exceptions import ClientError, BotoCoreError
-from app.aws import client
+from aws import client
 from config import settings
 from repositories.session_repository import SessionRepository
 from repositories.user_repository import UserRepository

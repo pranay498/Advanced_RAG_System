@@ -112,7 +112,7 @@ def accept_invitation( invitation_id: UUID, user_id: str = Depends(current_user)
         )
 
     # 2. Database transaction (required for FOR UPDATE lock)
-    with pool.connection() as conn:  # Replace `pool` with your actual DB connection/pool variable
+    with connection() as conn:  # Replace `pool` with your actual DB connection/pool variable
         with conn.transaction():
             # Find invitation and lock it
             invitation = conn.execute(
