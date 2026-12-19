@@ -1,4 +1,3 @@
-
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +15,11 @@ class Settings(BaseSettings):
 
     # AWS
     aws_region: str = "us-east-1"
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_endpoint_url: str | None = None
+
+    # S3
     s3_bucket: str = ""
 
     # SQS + DLQ
