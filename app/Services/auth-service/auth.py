@@ -227,9 +227,7 @@ def principal(subject: str = Depends(current_user),organization_id: UUID = Heade
         role=row["role"]
     )
 
-def require_writer(
-    p: Principal = Depends(principal)
-) -> Principal:
+def require_writer(p: Principal = Depends(principal)) -> Principal:
 
     if p.role not in ("owner", "admin", "member"):
         raise HTTPException(

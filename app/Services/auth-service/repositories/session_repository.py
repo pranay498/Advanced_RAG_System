@@ -30,9 +30,10 @@ class SessionRepository:
 
     def create_session(self, user_id: str, origin_jti: str, refresh_token: str):
 
-        if r := get_redis() is None:
-            raise RuntimeError("Redis client is not available")
         r = get_redis()
+
+        if r is None:
+            raise RuntimeError("Redis client is not available")
 
         session_id = secrets.token_urlsafe(32)
 

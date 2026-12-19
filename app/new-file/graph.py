@@ -350,3 +350,23 @@ def embed(text, model=None):
             or any(type(value) not in (int, float) or not math.isfinite(value) for value in values)):
         raise ValueError('Invalid embedding returned by Bedrock')
     return values
+
+def get_chunks_by_ids(tenant: str, chunk_ids: list[str], groups, owner: str):
+    if not chunk_ids:
+        return []
+
+    with connection() as conn:
+        rows = conn.execute("""
+            SELECT c.chunk_id,c.document_id,c.version,c.chunk_index,
+                   c.title,c.page,c.text,
+                   d.owner_sub,d.allowed_groups
+            FROM document_chunks c
+            JOIN documents d ON d.id = c.document_id AND d.organization_id = c.organization_id
+            WHERE c.organization_id = %s
+              AND c.chunk_id = ANY(%s)
+              AND d.status = 'ready'
+              AND c.version = d.current_version
+              AND (d.owner_sub = %s OR d.allowed_groups && %s::text[])
+        """, (tenant, chunk_ids, owner, list(groups))).fetchall()
+
+    return [dict(r) for r in rows]
